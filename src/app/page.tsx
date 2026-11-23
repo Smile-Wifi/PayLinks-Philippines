@@ -53,9 +53,11 @@ type Dashboard = {
 
 const API_KEY_STORAGE = "pesomatch_api_key";
 
+type Tab = "overview" | "requests" | "payments" | "tools" | "audit";
+
 function statusChip(s: string) {
   const map: Record<string, string> = {
-    pending: "chip-mu",
+    pending: "chip-pending",
     paid: "chip-ok",
     expired: "chip-mu",
     review: "chip-warn",
@@ -64,13 +66,27 @@ function statusChip(s: string) {
   return map[s] || "chip-mu";
 }
 
+function formatTime(iso: string) {
+  try {
+    return new Date(iso).toLocaleString("en-PH", {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  } catch {
+    return iso;
+  }
+}
+
 export default function MerchantDashboard() {
   const [apiKey, setApiKey] = useState("");
   const [data, setData] = useState<Dashboard | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [tab, setTab] = useState<Tab>("overview");
 
-  const [name, setName] = useState("Mika R.");
+  const [name, setName] = useState("");
   const [amount, setAmount] = useState("149");
   const [tokenInput, setTokenInput] = useState("");
   const [tokenMsg, setTokenMsg] = useState("");
@@ -78,6 +94,7 @@ export default function MerchantDashboard() {
   const [ingestMsg, setIngestMsg] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [note, setNote] = useState("");
+  const [filter, setFilter] = useState<string>("all");
 
   useEffect(() => {
     const saved = localStorage.getItem(API_KEY_STORAGE);
@@ -118,20 +135,26 @@ export default function MerchantDashboard() {
   }, [apiKey, load]);
 
   async function createRequest() {
+    if (!name.trim() || !amount) {
+      alert("Enter customer name and amount");
+      return;
+    }
     const res = await fetch("/api/requests", {
       method: "POST",
       headers: headers(),
       body: JSON.stringify({
-        customerName: name,
+        customerName: name.trim(),
         amountPesos: Number(amount),
       }),
     });
     const j = await res.json();
     if (!res.ok) {
-      alert(j.error || "Failed");
+      alert(j.error || "Failed to create request");
       return;
     }
     setSelectedId(j.id);
+    setName("");
+    setTab("requests");
     await load();
   }
 
@@ -174,7 +197,7 @@ export default function MerchantDashboard() {
       body: JSON.stringify({
         amountCentavos: req.amountCentavos,
         gcashRef: ref,
-        senderName: "MI•A R.",
+        senderName: req.customerName.toUpperCase().slice(0, 12),
       }),
     });
     const j = await res.json();
@@ -202,259 +225,592 @@ export default function MerchantDashboard() {
 
   const selected = data?.requests.find((r) => r.id === selectedId);
 
-  return (
-    <div className="min-h-screen">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] bg-[var(--card)] px-5 py-3">
-        <h1 className="text-lg font-bold">
-          PesoMatch Gateway{" "}
-          <span className="font-normal text-[var(--mute)]">
-            · {data?.merchant.brandName || data?.merchant.name || "Merchant"}
-          </span>
-        </h1>
-        <div className="flex items-center gap-2">
+  const filteredRequests =
+    data?.requests.filter((r) => {
+      if (filter === "all") return true;
+      return r.status === filter;
+    }) || [];
+
+  const navItems: { id: Tab; label: string; icon: string }[] = [
+    { id: "overview", label: "Overview", icon: "📊" },
+    { id: "requests", label: "Requests", icon: "🧾" },
+    { id: "payments", label: "Payments", icon: "💸" },
+    { id: "tools", label: "Tools", icon: "🛠" },
+    { id: "audit", label: "Audit", icon: "🔒" },
+  ];
+
+  // Login gate
+  if (!apiKey) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-6" style={{ background: "var(--bg)" }}>
+        <div className="card w-full max-w-md text-center">
+          <div className="mb-4 text-4xl">💰</div>
+          <h1 className="text-2xl font-extrabold mb-1" style={{ color: "var(--ink)" }}>
+            PayLink PH
+          </h1>
+          <p className="text-sm mb-6" style={{ color: "var(--mute)" }}>
+            PesoMatch Gateway · Merchant Dashboard
+          </p>
           <input
-            className="w-64 mono text-sm"
-            placeholder="pm_test_… API key"
+            className="mono text-sm mb-3"
+            placeholder="pm_test_… or pm_live_… API key"
             value={apiKey}
             onChange={(e) => setApiKey(e.target.value)}
+            autoFocus
           />
-          <button className="btn" onClick={load} disabled={loading || !apiKey}>
-            {loading ? "…" : "Refresh"}
+          <button className="btn w-full" onClick={() => apiKey && load()} disabled={!apiKey}>
+            Enter Dashboard
+          </button>
+          <p className="mt-4 text-xs" style={{ color: "var(--mute)" }}>
+            Run <code className="mono">npm run db:seed</code> after setup to create a demo merchant.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="dashboard-shell">
+      {/* Sidebar */}
+      <aside className="sidebar">
+        <div className="sidebar-brand">
+          <div className="flex items-center gap-2">
+            <span className="text-2xl">{data?.merchant.brandEmoji || "💰"}</span>
+            <div>
+              <div className="font-bold text-[15px] leading-tight">
+                {data?.merchant.brandName || data?.merchant.name || "PayLink PH"}
+              </div>
+              <div className="text-[11px]" style={{ color: "var(--sidebar-muted)" }}>
+                Merchant Dashboard
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <nav className="sidebar-nav">
+          {navItems.map((item) => (
+            <button
+              key={item.id}
+              className={`btn-sidebar ${tab === item.id ? "active" : ""}`}
+              onClick={() => setTab(item.id)}
+            >
+              <span className="text-base">{item.icon}</span>
+              {item.label}
+            </button>
+          ))}
+        </nav>
+
+        <div className="sidebar-footer">
+          <div className="mb-1 font-medium" style={{ color: "var(--sidebar-text)" }}>
+            API Key
+          </div>
+          <div className="mono text-[11px] truncate opacity-70">
+            {apiKey.slice(0, 12)}…{apiKey.slice(-4)}
+          </div>
+          <button
+            className="mt-3 text-[11px] underline"
+            style={{ color: "var(--acc)" }}
+            onClick={() => {
+              localStorage.removeItem(API_KEY_STORAGE);
+              setApiKey("");
+              setData(null);
+            }}
+          >
+            Switch account
           </button>
         </div>
-      </header>
+      </aside>
 
-      <main className="mx-auto max-w-[1300px] p-4">
-        {error && (
-          <div className="mb-4 rounded-xl border border-[var(--bad)] bg-[var(--badb)] p-3 text-[var(--bad)]">
-            {error}
-          </div>
-        )}
-
-        {!apiKey && (
-          <div className="card mx-auto max-w-lg text-center">
-            <p className="mb-2 text-lg font-semibold">Enter your merchant API key</p>
-            <p className="mb-4 text-sm text-[var(--mute)]">
-              Run <code className="mono">npm run db:seed</code> after setup to create a demo merchant.
+      {/* Main */}
+      <div className="main-area">
+        <header className="topbar">
+          <div>
+            <h1 className="text-lg font-bold" style={{ color: "var(--ink)" }}>
+              {navItems.find((n) => n.id === tab)?.label}
+            </h1>
+            <p className="text-xs" style={{ color: "var(--mute)" }}>
+              {data ? `${data.stats.pending} pending · ${data.stats.review} need review` : "Loading…"}
             </p>
           </div>
-        )}
+          <div className="flex items-center gap-2">
+            <button className="btn btn-ghost" onClick={load} disabled={loading}>
+              {loading ? "Refreshing…" : "Refresh"}
+            </button>
+          </div>
+        </header>
 
-        {data && (
-          <>
-            <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
-              {[
-                ["Collected", data.stats.collected],
-                ["Pending", data.stats.pending],
-                ["Needs review", data.stats.review],
-                ["Expired", data.stats.expired],
-              ].map(([label, val]) => (
-                <div key={label as string} className="card">
-                  <div className="text-xs uppercase tracking-wide text-[var(--mute)]">{label}</div>
-                  <div className="text-2xl font-extrabold">{val}</div>
-                </div>
-              ))}
+        <div className="content">
+          {error && (
+            <div
+              className="mb-5 rounded-xl border p-4 text-sm"
+              style={{ borderColor: "var(--bad)", background: "var(--badb)", color: "var(--bad)" }}
+            >
+              {error}
             </div>
+          )}
 
-            <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
-              <div className="space-y-4">
+          {/* ========== OVERVIEW ========== */}
+          {tab === "overview" && data && (
+            <div className="space-y-6">
+              <div className="stat-grid">
+                <div className="stat-card">
+                  <div className="stat-label">Collected</div>
+                  <div className="stat-value" style={{ color: "var(--mint)" }}>
+                    {data.stats.collected}
+                  </div>
+                </div>
+                <div className="stat-card">
+                  <div className="stat-label">Pending</div>
+                  <div className="stat-value">{data.stats.pending}</div>
+                </div>
+                <div className="stat-card">
+                  <div className="stat-label">Needs Review</div>
+                  <div className="stat-value" style={{ color: "var(--warn)" }}>
+                    {data.stats.review}
+                  </div>
+                </div>
+                <div className="stat-card">
+                  <div className="stat-label">Paid</div>
+                  <div className="stat-value" style={{ color: "var(--mint)" }}>
+                    {data.stats.paid}
+                  </div>
+                </div>
+              </div>
+
+              {/* Quick create */}
+              <div className="card">
+                <h2 className="text-sm font-bold uppercase tracking-wider mb-3" style={{ color: "var(--mute)" }}>
+                  Quick Create Request
+                </h2>
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <input
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Customer name"
+                    className="flex-1"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    value={amount}
+                    onChange={(e) => setAmount(e.target.value)}
+                    className="w-full sm:w-32"
+                    placeholder="Amount"
+                  />
+                  <button className="btn shrink-0" onClick={createRequest}>
+                    Create + Tag
+                  </button>
+                </div>
+                <p className="mt-2 text-xs" style={{ color: "var(--mute)" }}>
+                  A unique centavo tag (e.g. ₱149.37) is assigned so one GCash payment matches only one request.
+                </p>
+              </div>
+
+              {/* Recent activity */}
+              <div className="grid gap-4 lg:grid-cols-2">
                 <div className="card">
-                  <h2 className="mb-2 text-xs font-bold uppercase tracking-wider text-[var(--mute)]">
-                    New payment request
-                  </h2>
-                  <div className="mb-2 flex gap-2">
-                    <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Customer name" />
+                  <div className="flex items-center justify-between mb-3">
+                    <h2 className="text-sm font-bold uppercase tracking-wider" style={{ color: "var(--mute)" }}>
+                      Recent Requests
+                    </h2>
+                    <button className="text-xs font-semibold" style={{ color: "var(--acc)" }} onClick={() => setTab("requests")}>
+                      View all →
+                    </button>
+                  </div>
+                  <div className="space-y-2 max-h-64 overflow-y-auto">
+                    {data.requests.slice(0, 6).map((r) => (
+                      <button
+                        key={r.id}
+                        className="request-item"
+                        onClick={() => {
+                          setSelectedId(r.id);
+                          setTab("requests");
+                        }}
+                      >
+                        <div className="flex justify-between items-start gap-2">
+                          <div>
+                            <div className="font-semibold text-sm">{r.customerName}</div>
+                            <div className="text-xs" style={{ color: "var(--mute)" }}>
+                              {r.amount} · {formatTime(r.createdAt)}
+                            </div>
+                          </div>
+                          <span className={`chip ${statusChip(r.status)}`}>{r.status}</span>
+                        </div>
+                      </button>
+                    ))}
+                    {data.requests.length === 0 && (
+                      <div className="empty-state text-sm">No requests yet</div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="card">
+                  <div className="flex items-center justify-between mb-3">
+                    <h2 className="text-sm font-bold uppercase tracking-wider" style={{ color: "var(--mute)" }}>
+                      Latest Payments
+                    </h2>
+                    <button className="text-xs font-semibold" style={{ color: "var(--acc)" }} onClick={() => setTab("payments")}>
+                      View all →
+                    </button>
+                  </div>
+                  <div className="space-y-2 max-h-64 overflow-y-auto">
+                    {data.payments.slice(0, 6).map((p) => (
+                      <div key={p.id} className="flex justify-between items-center py-2 border-b last:border-0" style={{ borderColor: "var(--line)" }}>
+                        <div>
+                          <div className="font-semibold text-sm mono">{p.ref.slice(0, 10)}…</div>
+                          <div className="text-xs" style={{ color: "var(--mute)" }}>
+                            {p.sender || "Unknown"} · {formatTime(p.createdAt)}
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <div className="font-bold text-sm">{p.amount}</div>
+                          <span className={`chip ${p.matched ? "chip-ok" : "chip-mu"}`}>
+                            {p.matched ? "Matched" : "Unmatched"}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                    {data.payments.length === 0 && (
+                      <div className="empty-state text-sm">No payments ingested yet</div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ========== REQUESTS ========== */}
+          {tab === "requests" && data && (
+            <div className="grid gap-5 lg:grid-cols-[1fr_340px]">
+              <div className="space-y-4">
+                {/* Filters + Create */}
+                <div className="card">
+                  <div className="flex flex-wrap items-center gap-3 mb-4">
+                    <div className="flex gap-1 flex-wrap">
+                      {["all", "pending", "review", "paid", "expired", "rejected"].map((f) => (
+                        <button
+                          key={f}
+                          className={`btn ${filter === f ? "" : "btn-ghost"}`}
+                          style={{ padding: "6px 12px", fontSize: 12 }}
+                          onClick={() => setFilter(f)}
+                        >
+                          {f}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row gap-3">
+                    <input
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="Customer name"
+                      className="flex-1"
+                    />
                     <input
                       type="number"
                       min={1}
                       value={amount}
                       onChange={(e) => setAmount(e.target.value)}
-                      className="w-28"
+                      className="w-full sm:w-28"
                     />
-                  </div>
-                  <button className="btn w-full" onClick={createRequest}>
-                    Create request
-                  </button>
-                  <p className="mt-2 text-xs text-[var(--mute)]">
-                    Each request gets a unique centavo tag so one incoming payment can only match one request.
-                  </p>
-                </div>
-
-                <div className="card">
-                  <h2 className="mb-2 text-xs font-bold uppercase tracking-wider text-[var(--mute)]">
-                    Confirm token
-                  </h2>
-                  <div className="flex gap-2">
-                    <input
-                      className="mono"
-                      placeholder="PM-XXXX-XXXX-XXXX"
-                      value={tokenInput}
-                      onChange={(e) => setTokenInput(e.target.value)}
-                    />
-                    <button className="btn btn-ok shrink-0" onClick={confirmToken}>
-                      Confirm
+                    <button className="btn shrink-0" onClick={createRequest}>
+                      Create Request
                     </button>
                   </div>
-                  {tokenMsg && <p className="mt-2 text-sm">{tokenMsg}</p>}
                 </div>
 
-                <div className="card">
-                  <h2 className="mb-2 text-xs font-bold uppercase tracking-wider text-[var(--mute)]">
-                    Requests
-                  </h2>
-                  <div className="max-h-72 space-y-1 overflow-y-auto">
-                    {data.requests.map((r) => (
-                      <button
-                        key={r.id}
-                        onClick={() => setSelectedId(r.id)}
-                        className={`block w-full rounded-lg border p-2.5 text-left transition ${
-                          selectedId === r.id
-                            ? "border-[var(--acc)] shadow-[0_0_0_1px_var(--acc)]"
-                            : "border-[var(--line)]"
-                        }`}
-                      >
-                        <div className="flex justify-between gap-2">
-                          <span className="mono text-sm font-semibold">{r.id.slice(0, 12)}…</span>
-                          <span className={`chip ${statusChip(r.status)}`}>{r.status}</span>
+                {/* List */}
+                <div className="space-y-2">
+                  {filteredRequests.map((r) => (
+                    <button
+                      key={r.id}
+                      className={`request-item ${selectedId === r.id ? "selected" : ""}`}
+                      onClick={() => setSelectedId(r.id)}
+                    >
+                      <div className="flex justify-between items-start gap-3">
+                        <div className="min-w-0">
+                          <div className="font-semibold">{r.customerName}</div>
+                          <div className="text-sm mono font-medium" style={{ color: "var(--mint)" }}>
+                            {r.amount}
+                          </div>
+                          <div className="text-xs mt-0.5" style={{ color: "var(--mute)" }}>
+                            {formatTime(r.createdAt)}
+                            {r.expiresAt && r.status === "pending" && (
+                              <> · expires {formatTime(r.expiresAt)}</>
+                            )}
+                          </div>
                         </div>
-                        <div className="text-xs text-[var(--mute)]">
-                          {r.customerName} · {r.amount}
-                        </div>
-                      </button>
-                    ))}
-                  </div>
+                        <span className={`chip ${statusChip(r.status)}`}>{r.status}</span>
+                      </div>
+                    </button>
+                  ))}
+                  {filteredRequests.length === 0 && (
+                    <div className="card empty-state">No requests match this filter</div>
+                  )}
                 </div>
+              </div>
 
-                {selected && (
-                  <div className="card">
-                    <h2 className="mb-2 text-xs font-bold uppercase tracking-wider text-[var(--mute)]">
-                      Selected request
-                    </h2>
-                    <div className="text-2xl font-extrabold mono">{selected.amount}</div>
-                    <div className="text-sm text-[var(--mute)]">
-                      {selected.id} · {selected.customerName}
+              {/* Detail panel */}
+              <div className="space-y-4">
+                {selected ? (
+                  <div className="card sticky top-20">
+                    <div className="mb-1 text-xs font-bold uppercase tracking-wider" style={{ color: "var(--mute)" }}>
+                      Selected Request
                     </div>
+                    <div className="text-3xl font-extrabold mono mb-1" style={{ color: "var(--mint)" }}>
+                      {selected.amount}
+                    </div>
+                    <div className="text-sm font-semibold mb-1">{selected.customerName}</div>
+                    <div className="text-xs mono mb-3" style={{ color: "var(--mute)" }}>
+                      {selected.id}
+                    </div>
+
+                    <div className="flex flex-wrap gap-2 mb-4">
+                      <span className={`chip ${statusChip(selected.status)}`}>{selected.status}</span>
+                      {selected.payment && (
+                        <span className="chip chip-ok">Ref {selected.payment.ref.slice(0, 8)}…</span>
+                      )}
+                    </div>
+
                     {selected.token && (
-                      <p className="mt-1 text-sm">
-                        Token <span className="mono font-bold">{selected.token}</span>
-                        {selected.tokenConfirmedAt && " · confirmed"}
-                      </p>
+                      <div className="mb-4 p-3 rounded-xl text-sm" style={{ background: "var(--okb)" }}>
+                        <div className="font-bold text-xs uppercase mb-1" style={{ color: "var(--ok)" }}>
+                          Confirmation Token
+                        </div>
+                        <div className="mono font-bold">{selected.token}</div>
+                        {selected.tokenConfirmedAt && (
+                          <div className="text-xs mt-1" style={{ color: "var(--ok)" }}>
+                            Confirmed {formatTime(selected.tokenConfirmedAt)}
+                          </div>
+                        )}
+                      </div>
                     )}
+
+                    {selected.status === "paid" && (
+                      <a
+                        className="btn btn-ok w-full mb-3"
+                        href={`/pay/${selected.id}`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Open Checkout →
+                      </a>
+                    )}
+
                     {(selected.status === "pending" || selected.status === "review") && (
                       <>
                         <textarea
-                          className="mt-3"
-                          rows={2}
-                          placeholder="Note (required for manual decision)"
+                          className="mb-3"
+                          rows={3}
+                          placeholder="Note required for approve / reject…"
                           value={note}
                           onChange={(e) => setNote(e.target.value)}
                         />
-                        <div className="mt-2 flex gap-2">
-                          <button className="btn btn-ok flex-1" onClick={() => doAction("approve")} disabled={!note.trim()}>
+                        <div className="flex gap-2">
+                          <button
+                            className="btn btn-ok flex-1"
+                            onClick={() => doAction("approve")}
+                            disabled={!note.trim()}
+                          >
                             Approve
                           </button>
-                          <button className="btn btn-bad flex-1" onClick={() => doAction("reject")} disabled={!note.trim()}>
+                          <button
+                            className="btn btn-bad flex-1"
+                            onClick={() => doAction("reject")}
+                            disabled={!note.trim()}
+                          >
                             Reject
                           </button>
                         </div>
                       </>
                     )}
-                    {selected.status === "paid" && (
-                      <p className="mt-2 text-sm text-[var(--ok)]">
-                        Paid · checkout:{" "}
-                        <a className="underline" href={`/pay/${selected.id}`} target="_blank" rel="noreferrer">
-                          /pay/{selected.id.slice(0, 8)}…
-                        </a>
-                      </p>
-                    )}
+                  </div>
+                ) : (
+                  <div className="card empty-state">
+                    <div className="text-3xl mb-2">👈</div>
+                    <p className="text-sm">Select a request to see details and take action</p>
                   </div>
                 )}
               </div>
+            </div>
+          )}
 
-              <div className="space-y-4">
-                <div className="card">
-                  <h2 className="mb-2 text-xs font-bold uppercase tracking-wider text-[var(--mute)]">
-                    Simulate / Ingest GCash SMS
-                  </h2>
-                  <div className="mb-2 flex flex-wrap gap-2">
-                    <button className="btn btn-ghost" onClick={simulateExact}>
-                      Exact amount
-                    </button>
-                  </div>
-                  <textarea
-                    rows={3}
-                    placeholder="…or paste a real GCash SMS"
-                    value={sms}
-                    onChange={(e) => setSms(e.target.value)}
+          {/* ========== PAYMENTS ========== */}
+          {tab === "payments" && data && (
+            <div className="card">
+              <h2 className="text-sm font-bold uppercase tracking-wider mb-4" style={{ color: "var(--mute)" }}>
+                Payment Feed
+              </h2>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr style={{ color: "var(--mute)" }}>
+                      <th className="text-left py-2 font-semibold">Ref</th>
+                      <th className="text-left py-2 font-semibold">Amount</th>
+                      <th className="text-left py-2 font-semibold">Sender</th>
+                      <th className="text-left py-2 font-semibold">Status</th>
+                      <th className="text-left py-2 font-semibold">Time</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.payments.map((p) => (
+                      <tr key={p.id} className="border-t" style={{ borderColor: "var(--line)" }}>
+                        <td className="py-3 mono text-xs">{p.ref}</td>
+                        <td className="py-3 font-semibold">{p.amount}</td>
+                        <td className="py-3">{p.sender || "—"}</td>
+                        <td className="py-3">
+                          <span className={`chip ${p.matched ? "chip-ok" : "chip-mu"}`}>
+                            {p.matched ? "Matched" : "Unmatched"}
+                          </span>
+                        </td>
+                        <td className="py-3 text-xs" style={{ color: "var(--mute)" }}>
+                          {formatTime(p.createdAt)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {data.payments.length === 0 && (
+                  <div className="empty-state">No payments received yet</div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ========== TOOLS ========== */}
+          {tab === "tools" && data && (
+            <div className="grid gap-5 md:grid-cols-2">
+              <div className="card">
+                <h2 className="text-sm font-bold uppercase tracking-wider mb-3" style={{ color: "var(--mute)" }}>
+                  Confirm Token
+                </h2>
+                <p className="text-xs mb-3" style={{ color: "var(--mute)" }}>
+                  Staff can confirm a single-use token shown on the customer receipt.
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    className="mono"
+                    placeholder="PM-XXXX-XXXX-XXXX"
+                    value={tokenInput}
+                    onChange={(e) => setTokenInput(e.target.value)}
                   />
-                  <button className="btn mt-2 w-full" onClick={ingestSms}>
+                  <button className="btn btn-ok shrink-0" onClick={confirmToken}>
+                    Confirm
+                  </button>
+                </div>
+                {tokenMsg && <p className="mt-3 text-sm font-medium">{tokenMsg}</p>}
+              </div>
+
+              <div className="card">
+                <h2 className="text-sm font-bold uppercase tracking-wider mb-3" style={{ color: "var(--mute)" }}>
+                  Ingest GCash SMS
+                </h2>
+                <p className="text-xs mb-3" style={{ color: "var(--mute)" }}>
+                  Paste raw GCash SMS or use structured simulation.
+                </p>
+                <textarea
+                  rows={3}
+                  className="mb-3"
+                  placeholder="You have received PHP 149.37 from ANA S. Ref No. 1234567890123."
+                  value={sms}
+                  onChange={(e) => setSms(e.target.value)}
+                />
+                <div className="flex flex-wrap gap-2">
+                  <button className="btn" onClick={ingestSms} disabled={!sms.trim()}>
                     Ingest SMS
                   </button>
-                  {ingestMsg && <p className="mt-2 text-sm">{ingestMsg}</p>}
+                  <button className="btn btn-ghost" onClick={simulateExact}>
+                    Simulate exact match
+                  </button>
                 </div>
+                {ingestMsg && <p className="mt-3 text-sm font-medium">{ingestMsg}</p>}
+              </div>
 
-                <div className="card">
-                  <h2 className="mb-2 text-xs font-bold uppercase tracking-wider text-[var(--mute)]">
-                    Payment feed
-                  </h2>
-                  <div className="max-h-52 space-y-2 overflow-y-auto text-sm">
-                    {data.payments.length === 0 && (
-                      <p className="text-[var(--mute)]">No payments received.</p>
-                    )}
-                    {data.payments.map((p) => (
-                      <div key={p.id} className="border-t border-[var(--line)] pt-2 first:border-0 first:pt-0">
-                        <span className="mono font-semibold">{p.ref}</span> · {p.amount}
-                        <div className="text-xs text-[var(--mute)]">
-                          {p.sender || "—"} ·{" "}
-                          {p.matched ? (
-                            <span className="chip chip-ok">→ matched</span>
-                          ) : (
-                            <span className="chip chip-warn">unmatched</span>
-                          )}
-                        </div>
+              <div className="card md:col-span-2">
+                <h2 className="text-sm font-bold uppercase tracking-wider mb-3" style={{ color: "var(--mute)" }}>
+                  How matching works
+                </h2>
+                <ol className="text-sm space-y-2" style={{ color: "var(--mute)" }}>
+                  <li>
+                    <strong style={{ color: "var(--ink)" }}>1.</strong> Create a request → unique centavo tag is assigned (e.g. ₱149.37).
+                  </li>
+                  <li>
+                    <strong style={{ color: "var(--ink)" }}>2.</strong> Customer pays the exact tagged amount via GCash.
+                  </li>
+                  <li>
+                    <strong style={{ color: "var(--ink)" }}>3.</strong> SMS / notification is ingested → amount uniquely identifies the request.
+                  </li>
+                  <li>
+                    <strong style={{ color: "var(--ink)" }}>4.</strong> Auto-paid on exact match, or held for review if expired / ambiguous.
+                  </li>
+                  <li>
+                    <strong style={{ color: "var(--ink)" }}>5.</strong> Signed webhook + confirmation token delivered to your store / staff.
+                  </li>
+                </ol>
+              </div>
+            </div>
+          )}
+
+          {/* ========== AUDIT ========== */}
+          {tab === "audit" && data && (
+            <div className="space-y-5">
+              <div className="card">
+                <h2 className="text-sm font-bold uppercase tracking-wider mb-4" style={{ color: "var(--mute)" }}>
+                  Hash-chained Audit Trail
+                </h2>
+                <div className="space-y-2 max-h-96 overflow-y-auto">
+                  {data.audit.map((a, i) => (
+                    <div
+                      key={i}
+                      className="p-3 rounded-xl text-sm"
+                      style={{ background: "var(--bg)", border: "1px solid var(--line)" }}
+                    >
+                      <div className="flex justify-between gap-2 mb-1">
+                        <span className="font-semibold">{a.action}</span>
+                        <span className="text-xs" style={{ color: "var(--mute)" }}>
+                          {formatTime(a.createdAt)}
+                        </span>
                       </div>
-                    ))}
-                  </div>
+                      <div className="text-xs mono" style={{ color: "var(--mute)" }}>
+                        {a.actor} · {a.hash.slice(0, 16)}…
+                      </div>
+                      {a.details && <div className="mt-1 text-xs">{a.details}</div>}
+                    </div>
+                  ))}
+                  {data.audit.length === 0 && <div className="empty-state">No audit entries yet</div>}
                 </div>
+              </div>
 
-                <div className="card">
-                  <h2 className="mb-2 text-xs font-bold uppercase tracking-wider text-[var(--mute)]">
-                    Webhooks
-                  </h2>
-                  <div className="max-h-40 space-y-2 overflow-y-auto text-sm">
-                    {data.webhooks.length === 0 && (
-                      <p className="text-[var(--mute)]">None yet.</p>
-                    )}
-                    {data.webhooks.map((w) => (
-                      <div key={w.id} className="border-t border-[var(--line)] pt-2 first:border-0 first:pt-0">
-                        <b>{w.event}</b> · {w.requestId.slice(0, 10)}…
-                        <div className="mono text-xs text-[var(--mute)]">sig {w.signature}</div>
+              <div className="card">
+                <h2 className="text-sm font-bold uppercase tracking-wider mb-4" style={{ color: "var(--mute)" }}>
+                  Webhooks
+                </h2>
+                <div className="space-y-2">
+                  {data.webhooks.map((w) => (
+                    <div
+                      key={w.id}
+                      className="flex justify-between items-center py-2 border-b last:border-0 text-sm"
+                      style={{ borderColor: "var(--line)" }}
+                    >
+                      <div>
+                        <span className="font-semibold">{w.event}</span>
+                        <span className="text-xs ml-2 mono" style={{ color: "var(--mute)" }}>
+                          {w.requestId.slice(0, 10)}…
+                        </span>
                       </div>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="card">
-                  <h2 className="mb-2 text-xs font-bold uppercase tracking-wider text-[var(--mute)]">
-                    Audit trail · hash-chained
-                  </h2>
-                  <div className="max-h-56 space-y-2 overflow-y-auto text-sm">
-                    {data.audit.map((a) => (
-                      <div key={a.hash + a.createdAt} className="border-t border-[var(--line)] pt-2 first:border-0 first:pt-0">
-                        <span className="mono text-xs text-[var(--mute)]">#{a.hash}</span>
-                        <br />
-                        <b>{a.requestId?.slice(0, 12) || "—"}</b> · {a.action}{" "}
-                        <span className="chip chip-mu">{a.actor}</span>
-                        {a.details && <span className="text-[var(--mute)]"> · {a.details}</span>}
-                      </div>
-                    ))}
-                  </div>
+                      <span className={`chip ${w.status === "delivered" ? "chip-ok" : "chip-mu"}`}>
+                        {w.status}
+                      </span>
+                    </div>
+                  ))}
+                  {data.webhooks.length === 0 && <div className="empty-state text-sm">No webhooks sent yet</div>}
                 </div>
               </div>
             </div>
-          </>
-        )}
-      </main>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

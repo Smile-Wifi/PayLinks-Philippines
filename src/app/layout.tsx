@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "PesoMatch Gateway",
-  description: "GCash payment matching with unique centavo tags",
+  title: "PayLink PH · Merchant Dashboard",
+  description: "GCash payment matching with unique centavo tags — PesoMatch Gateway",
 };
 
 export default function RootLayout({
